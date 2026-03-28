@@ -16,7 +16,7 @@
       --text: #eaeaea;
       --text-dim: #8b8b9e;
       --success: #4ade80;
-      --piece-gap: 2px;
+      --piece-gap: 0px;
     }
 
     * {
@@ -332,11 +332,6 @@
       transition: none;
     }
 
-    .puzzle-piece.correct {
-      border: 2px solid var(--success);
-      box-shadow: 0 0 12px rgba(74, 222, 128, 0.5);
-    }
-
     .puzzle-piece.wrong {
       animation: shake 0.3s ease;
     }
@@ -373,6 +368,46 @@
     .hint-layer img {
       width: 100%;
       height: 100%;
+      object-fit: contain;
+    }
+
+    /* 提示弹窗样式 */
+    .hint-modal-content {
+      max-width: 90%;
+      max-height: 90vh;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .hint-modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 20px;
+      background: var(--card-bg);
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      font-size: 1.1rem;
+      font-weight: 700;
+    }
+
+    .hint-modal-header .modal-close {
+      background: none;
+      border: none;
+      color: var(--text-dim);
+      font-size: 24px;
+      cursor: pointer;
+      padding: 0;
+      line-height: 1;
+    }
+
+    .hint-modal-header .modal-close:hover {
+      color: var(--accent);
+    }
+
+    .hint-modal-img {
+      display: block;
+      max-width: 100%;
+      max-height: calc(90vh - 60px);
       object-fit: contain;
     }
 
@@ -514,12 +549,12 @@
           <div class="size">5×5</div>
           <div class="label">中等</div>
         </div>
-        <div class="difficulty-btn" data-size="10">
-          <div class="size">10×10</div>
+        <div class="difficulty-btn" data-size="7">
+          <div class="size">7×7</div>
           <div class="label">困难</div>
         </div>
-        <div class="difficulty-btn" data-size="20">
-          <div class="size">20×20</div>
+        <div class="difficulty-btn" data-size="10">
+          <div class="size">10×10</div>
           <div class="label">大师</div>
         </div>
       </div>
@@ -548,6 +583,17 @@
         <div class="puzzle-grid" id="puzzleGrid"></div>
         <div class="hint-layer" id="hintLayer">
           <img id="hintImage" alt="提示">
+        </div>
+      </div>
+
+      <!-- 提示弹窗 -->
+      <div class="modal" id="hintModal">
+        <div class="modal-content hint-modal-content">
+          <div class="hint-modal-header">
+            <span>🖼️ 原图提示</span>
+            <button class="modal-close" onclick="closeHintModal()">×</button>
+          </div>
+          <img id="hintModalImg" class="hint-modal-img" alt="原图">
         </div>
       </div>
 
@@ -582,6 +628,7 @@
       hintMode: false,
       selectedDifficulty: null,
       draggedPiece: null,
+      dragTarget: null,
       originalPosition: null,
       previewCountdown: 10,
       gamePhase: 'select' // select, preview, playing
@@ -614,7 +661,9 @@
     }
 
     // 图片选择
-    uploadArea.addEventListener('click', () => imageInput.click());
+    uploadArea.onclick = function() {
+      imageInput.click();
+    };
     
     uploadArea.addEventListener('dragover', (e) => {
       e.preventDefault();
@@ -640,17 +689,22 @@
     });
 
     function loadImage(file) {
+      // 直接使用 FileReader 读取，不经过 Image 对象
       const reader = new FileReader();
       reader.onload = (e) => {
         state.image = e.target.result;
+        
         previewImg.src = state.image;
         previewImg.classList.add('has-image');
         step2.style.display = 'block';
         updateSteps(2);
       };
+      reader.onerror = () => {
+        alert('❌ 图片加载失败，请重试。');
+      };
       reader.readAsDataURL(file);
     }
-
+    
     // 难度选择
     document.querySelectorAll('.difficulty-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -666,8 +720,21 @@
     const hintToggle = document.getElementById('hintToggle');
 
     document.getElementById('toggleHintBtn').addEventListener('click', () => {
-      state.hintMode = !state.hintMode;
-      hintLayer.classList.toggle('visible', state.hintMode);
+      // 显示提示弹窗
+      document.getElementById('hintModalImg').src = state.image;
+      document.getElementById('hintModal').classList.add('active');
+    });
+
+    // 关闭提示弹窗
+    function closeHintModal() {
+      document.getElementById('hintModal').classList.remove('active');
+    }
+
+    // 点击弹窗外部关闭
+    document.getElementById('hintModal').addEventListener('click', (e) => {
+      if (e.target.id === 'hintModal') {
+        closeHintModal();
+      }
     });
 
     // 开始游戏 - 预览阶段
@@ -726,60 +793,75 @@
       const size = state.gridSize;
       const containerSize = puzzleContainer.offsetWidth;
       const pieceSize = containerSize / size;
-      const gap = 2;
+      const gap = 0;
 
-      // 创建碎片 - 每个碎片初始在正确位置
-      state.pieces = [];
-      for (let row = 0; row < size; row++) {
-        for (let col = 0; col < size; col++) {
-          state.pieces.push({
-            correctRow: row,
-            correctCol: col,
-            currentRow: row,
-            currentCol: col,
-            isCorrect: true
-          });
+      // 异步加载图片并缩放到容器大小
+      const tempImg = new Image();
+      tempImg.onload = () => {
+        const originalW = tempImg.width;
+        const originalH = tempImg.height;
+        
+        // 计算缩放到容器大小（填满容器，不保持比例）
+        const newW = containerSize;
+        const newH = containerSize;
+        
+        // 绘制缩放后的图片
+        const canvas = document.createElement('canvas');
+        canvas.width = newW;
+        canvas.height = newH;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(tempImg, 0, 0, newW, newH);
+        const scaledImage = canvas.toDataURL('image/jpeg', 0.9);
+        
+        // 创建碎片 - 每个碎片记录原始位置
+        state.pieces = [];
+        for (let row = 0; row < size; row++) {
+          for (let col = 0; col < size; col++) {
+            state.pieces.push({
+              id: row * size + col,
+              correctRow: row,
+              correctCol: col,
+              currentRow: row,
+              currentCol: col
+            });
+          }
         }
-      }
 
-      // Fisher-Yates 打乱 - 打乱位置但记录原位置
-      const shuffled = [...state.pieces];
-      for (let i = shuffled.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-      }
+        // 随机打乱位置
+        for (let i = state.pieces.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tempRow = state.pieces[i].currentRow;
+          const tempCol = state.pieces[i].currentCol;
+          state.pieces[i].currentRow = state.pieces[j].currentRow;
+          state.pieces[i].currentCol = state.pieces[j].currentCol;
+          state.pieces[j].currentRow = tempRow;
+          state.pieces[j].currentCol = tempCol;
+        }
 
-      // 重新分配打乱后的位置
-      shuffled.forEach((piece, i) => {
-        piece.currentRow = Math.floor(i / size);
-        piece.currentCol = i % size;
-        piece.isCorrect = (piece.currentRow === piece.correctRow && piece.currentCol === piece.correctCol);
-      });
-
-      state.pieces = shuffled;
-
-      // 创建 DOM 元素
-      state.pieces.forEach((piece, index) => {
-        const pieceEl = document.createElement('div');
-        pieceEl.className = 'puzzle-piece';
-        if (piece.isCorrect) pieceEl.classList.add('correct');
-        pieceEl.dataset.index = index;
-        
-        const img = document.createElement('img');
-        img.src = state.image;
-        img.style.width = `${containerSize * size}px`;
-        img.style.height = `${containerSize * size}px`;
-        img.style.objectPosition = `-${piece.correctCol * pieceSize}px -${piece.correctRow * pieceSize}px`;
-        
-        pieceEl.appendChild(img);
-        updatePiecePosition(pieceEl, piece.currentRow, piece.currentCol, pieceSize, gap);
-        
-        // 拖拽事件
-        pieceEl.addEventListener('mousedown', startDrag);
-        pieceEl.addEventListener('touchstart', startDrag, { passive: false });
-        
-        puzzleGrid.appendChild(pieceEl);
-      });
+        // 创建 DOM 元素 - 使用 background-position 方式
+        state.pieces.forEach((piece, index) => {
+          const pieceEl = document.createElement('div');
+          pieceEl.className = 'puzzle-piece';
+          pieceEl.dataset.index = index;
+          
+          const img = document.createElement('img');
+          img.src = scaledImage;
+          // 图片尺寸 = 容器大小，这样每个碎片正好显示一部分
+          img.style.width = `${containerSize}px`;
+          img.style.height = `${containerSize}px`;
+          // 使用 object-position 定位到正确的碎片区域
+          img.style.objectPosition = `-${piece.correctCol * pieceSize}px -${piece.correctRow * pieceSize}px`;
+          
+          pieceEl.appendChild(img);
+          updatePiecePosition(pieceEl, piece.currentRow, piece.currentCol, pieceSize, gap);
+          
+          pieceEl.addEventListener('mousedown', startDrag);
+          pieceEl.addEventListener('touchstart', startDrag, { passive: false });
+          
+          puzzleGrid.appendChild(pieceEl);
+        });
+      };
+      tempImg.src = state.image;
     }
 
     function updatePiecePosition(el, row, col, pieceSize, gap) {
@@ -842,74 +924,56 @@
       
       const { piece, element } = state.draggedPiece;
       
+      // 记录当前拖拽到的位置，但不交换
       if (newRow !== piece.currentRow || newCol !== piece.currentCol) {
-        // 检查目标位置是否是正确的位置
-        const isCorrectPosition = (piece.correctRow === newRow && piece.correctCol === newCol);
-        
-        // 检查目标位置是否已有其他正确碎片
-        const occupiedPiece = state.pieces.find(p => 
+        // 找到目标位置
+        const targetPiece = state.pieces.find(p => 
           p !== piece && p.currentRow === newRow && p.currentCol === newCol
         );
         
-        if (occupiedPiece && occupiedPiece.isCorrect) {
-          // 目标位置已被正确碎片占用，不能放置
-          return;
+        if (targetPiece) {
+          // 记录目标位置，放开时交换
+          state.dragTarget = { row: newRow, col: newCol, targetPiece };
         }
-        
-        // 尝试放置
-        if (isCorrectPosition) {
-          // 放对了！保持在这个位置
-          piece.currentRow = newRow;
-          piece.currentCol = newCol;
-          piece.isCorrect = true;
-          element.classList.add('correct');
-          element.classList.remove('wrong');
-        } else {
-          // 放错了！弹回原位
-          piece.currentRow = state.originalPosition.row;
-          piece.currentCol = state.originalPosition.col;
-          element.classList.add('wrong');
-          setTimeout(() => element.classList.remove('wrong'), 300);
-        }
-        
-        // 更新 DOM
-        updatePiecePosition(element, piece.currentRow, piece.currentCol, pieceSize, 2);
-        
-        // 如果放对了，记录步数
-        if (isCorrectPosition) {
-          state.moves++;
-          movesEl.textContent = state.moves;
-          
-          // 如果之前这个位置有错误碎片，把它移走
-          if (occupiedPiece) {
-            occupiedPiece.currentRow = state.originalPosition.row;
-            occupiedPiece.currentCol = state.originalPosition.col;
-            occupiedPiece.isCorrect = false;
-            const occupiedEl = puzzleGrid.children[state.pieces.indexOf(occupiedPiece)];
-            occupiedEl.classList.remove('correct');
-            updatePiecePosition(occupiedEl, occupiedPiece.currentRow, occupiedPiece.currentCol, pieceSize, 2);
-          }
-        }
-        
-        // 检查完成
-        checkComplete();
       }
     }
 
     function endDrag() {
       if (state.draggedPiece) {
-        state.draggedPiece.element.classList.remove('dragging');
-        
-        // 如果放错了且不在正确位置，动画弹回
         const { piece, element } = state.draggedPiece;
-        if (!piece.isCorrect && (piece.currentRow !== piece.correctRow || piece.currentCol !== piece.correctCol)) {
+        element.classList.remove('dragging');
+        
+        // 如果有目标位置，交换
+        if (state.dragTarget) {
+          const { row: newRow, col: newCol, targetPiece } = state.dragTarget;
+          
+          const oldRow = piece.currentRow;
+          const oldCol = piece.currentCol;
+          
+          piece.currentRow = newRow;
+          piece.currentCol = newCol;
+          
+          targetPiece.currentRow = oldRow;
+          targetPiece.currentCol = oldCol;
+          
+          // 更新两个碎片在DOM中的位置
           const pieceSize = puzzleContainer.offsetWidth / state.gridSize;
-          updatePiecePosition(element, state.originalPosition.row, state.originalPosition.col, pieceSize, 2);
-          piece.currentRow = state.originalPosition.row;
-          piece.currentCol = state.originalPosition.col;
+          const pieceEl = element;
+          const targetEl = puzzleGrid.children[state.pieces.indexOf(targetPiece)];
+          
+          updatePiecePosition(pieceEl, piece.currentRow, piece.currentCol, pieceSize, 0);
+          updatePiecePosition(targetEl, targetPiece.currentRow, targetPiece.currentCol, pieceSize, 0);
+          
+          // 记录步数
+          state.moves++;
+          movesEl.textContent = state.moves;
+          
+          // 检查是否完成
+          checkComplete();
         }
         
         state.draggedPiece = null;
+        state.dragTarget = null;
       }
       
       document.removeEventListener('mousemove', onDrag);
@@ -919,7 +983,10 @@
     }
 
     function checkComplete() {
-      const isComplete = state.pieces.every(p => p.isCorrect);
+      // 检查所有碎片是否都回到了原始位置
+      const isComplete = state.pieces.every(p => 
+        p.currentRow === p.correctRow && p.currentCol === p.correctCol
+      );
       
       if (isComplete && !state.isComplete) {
         state.isComplete = true;
